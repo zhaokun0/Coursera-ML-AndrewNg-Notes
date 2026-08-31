@@ -1,0 +1,288 @@
+openapi: 3.0.3
+info:
+  title: 相机标定参数接口
+  description: |
+    前端录入一组相机标定参数并提交后端保存；
+    前端拉取已存储的多组标定参数 JSON 用于展示。
+  version: 1.0.0
+
+servers:
+  - url: /api/v1
+    description: 相对路径，实际 Base URL 由部署环境决定
+
+tags:
+  - name: calibrations
+    description: 标定参数组
+
+paths:
+  /calibrations:
+    post:
+      tags: [calibrations]
+      summary: 录入并保存一组标定参数
+      operationId: createCalibration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CalibrationGroupInput"
+            examples:
+              mono:
+                summary: 单目
+                value:
+                  name: 工位A-相机1-20260831
+                  cameraModel: mono
+                  imageWidth: 1920
+                  imageHeight: 1080
+                  cameras:
+                    - cameraId: cam0
+                      label: 主相机
+                      cameraMatrix:
+                        - [1200.12, 0, 960.05]
+                        - [0, 1198.88, 540.31]
+                        - [0, 0, 1]
+                      distCoeffs: [-0.21, 0.08, 0.001, -0.0005, -0.012]
+                      rms: 0.18
+                  stereo: null
+                  rms: 0.18
+                  isActive: true
+                  remark: 更换镜头后重标
+      responses:
+        "200":
+          description: 保存成功，返回完整标定组
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CalibrationGroupResponse"
+        "400":
+          description: 请求体无法解析或字段校验失败
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: 同名标定组已存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    get:
+      tags: [calibrations]
+      summary: 获取已存储的标定参数组列表
+      operationId: listCalibrations
+      parameters:
+        - name: cameraModel
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/CameraModel"
+        - name: isActive
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - name: keyword
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 64
+      responses:
+        "200":
+          description: 按 updatedAt 降序返回完整列表，无数据时 list 为空数组
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CalibrationListResponse"
+
+components:
+  schemas:
+    CameraModel:
+      type: string
+      enum: [mono, stereo]
+      description: mono 单目（1 个相机）；stereo 双目（2 个相机且必须带 stereo 外参）
+
+    Matrix3x3:
+      type: array
+      minItems: 3
+      maxItems: 3
+      items:
+        type: array
+        minItems: 3
+        maxItems: 3
+        items:
+          type: number
+      description: 行优先 3x3 矩阵。内参 K 最后一行必须为 [0, 0, 1]
+
+    DistCoeffs:
+      type: array
+      minItems: 4
+      maxItems: 14
+      items:
+        type: number
+      description: |
+        OpenCV 畸变系数，合法长度 4 / 5 / 8 / 12 / 14。
+        顺序：k1,k2,p1,p2[,k3[,k4,k5,k6[,s1,s2,s3,s4[,τx,τy]]]]
+
+    CameraIntrinsics:
+      type: object
+      required: [cameraId, cameraMatrix, distCoeffs]
+      properties:
+        cameraId:
+          type: string
+          minLength: 1
+          maxLength: 32
+          description: 组内唯一。单目建议 cam0；双目必须为 left / right
+        label:
+          type: string
+          maxLength: 32
+          description: 展示名称
+        cameraMatrix:
+          $ref: "#/components/schemas/Matrix3x3"
+        distCoeffs:
+          $ref: "#/components/schemas/DistCoeffs"
+        rms:
+          type: number
+          nullable: true
+          description: 该相机重投影误差
+
+    StereoExtrinsics:
+      type: object
+      required: [T]
+      properties:
+        R:
+          allOf:
+            - $ref: "#/components/schemas/Matrix3x3"
+          nullable: true
+          description: 右相机相对左相机的旋转矩阵。与 rvec 至少提供一个
+        rvec:
+          type: array
+          nullable: true
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+          description: Rodrigues 旋转向量。与 R 至少提供一个
+        T:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+          description: 平移向量，单位毫米
+        rms:
+          type: number
+          nullable: true
+
+    CalibrationGroupInput:
+      type: object
+      required: [name, cameraModel, imageWidth, imageHeight, cameras]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 系统内唯一，前端展示用
+        cameraModel:
+          $ref: "#/components/schemas/CameraModel"
+        imageWidth:
+          type: integer
+          minimum: 1
+        imageHeight:
+          type: integer
+          minimum: 1
+        cameras:
+          type: array
+          minItems: 1
+          maxItems: 2
+          items:
+            $ref: "#/components/schemas/CameraIntrinsics"
+        stereo:
+          allOf:
+            - $ref: "#/components/schemas/StereoExtrinsics"
+          nullable: true
+        rms:
+          type: number
+          nullable: true
+        isActive:
+          type: boolean
+          default: false
+          description: 为 true 时后端将其余组 isActive 置为 false
+        remark:
+          type: string
+          maxLength: 256
+
+    CalibrationGroup:
+      allOf:
+        - $ref: "#/components/schemas/CalibrationGroupInput"
+        - type: object
+          required: [id, createdAt, updatedAt]
+          properties:
+            id:
+              type: string
+              format: uuid
+            createdAt:
+              type: string
+              format: date-time
+            updatedAt:
+              type: string
+              format: date-time
+
+    ApiEnvelope:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: integer
+          description: 0 成功；非 0 失败
+        message:
+          type: string
+
+    CalibrationGroupResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiEnvelope"
+        - type: object
+          properties:
+            data:
+              $ref: "#/components/schemas/CalibrationGroup"
+
+    CalibrationListResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiEnvelope"
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [total, list]
+              properties:
+                total:
+                  type: integer
+                  minimum: 0
+                list:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/CalibrationGroup"
+
+    FieldError:
+      type: object
+      required: [field, reason]
+      properties:
+        field:
+          type: string
+        reason:
+          type: string
+
+    ErrorResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiEnvelope"
+        - type: object
+          properties:
+            data:
+              type: object
+              nullable: true
+              properties:
+                errors:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/FieldError"
